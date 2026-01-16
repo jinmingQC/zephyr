@@ -7471,6 +7471,15 @@ void k_sys_runtime_stats_enable(void);
  */
 void k_sys_runtime_stats_disable(void);
 
+#if defined(CONFIG_THREAD_RESULT) || defined(__DOXYGEN__)
+/**
+ * @brief Exit the current thread and publish its result.
+ *
+ * @param result Result made available to k_thread_rejoin().
+ */
+FUNC_NORETURN void k_thread_exit(void *result);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
