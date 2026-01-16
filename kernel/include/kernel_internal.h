@@ -72,6 +72,10 @@ struct k_kernel_init_post_entry {
 		.init_fn = (_fn),                                              \
 	}
 
+#ifdef CONFIG_THREAD_RESULT
+FUNC_NORETURN void z_thread_teardown(void);
+#endif
+
 extern FUNC_NORETURN void z_thread_entry(k_thread_entry_t entry,
 			  void *p1, void *p2, void *p3);
 
