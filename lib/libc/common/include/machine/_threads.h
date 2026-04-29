@@ -1,6 +1,5 @@
 /*
- * Copyright (c) 2023, Meta
- *
+ * SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -11,15 +10,19 @@
 extern "C" {
 #endif
 
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/condvar.h>
+#include <zephyr/sys/mutex.h>
+#include <zephyr/sys/thread_once.h>
+
 #define ONCE_FLAG_INIT {0}
 
-typedef int cnd_t;
-typedef int mtx_t;
-typedef int thrd_t;
-typedef int tss_t;
-typedef struct {
-	char flag;
-} once_flag;
+typedef struct sys_condvar cnd_t;
+typedef struct sys_mutex mtx_t;
+typedef struct k_thread *thrd_t;
+typedef void *tss_t;
+typedef sys_thread_once_t once_flag;
 
 #ifdef __cplusplus
 }
