@@ -713,6 +713,14 @@ static void halt_thread(struct k_thread *thread, uint8_t new_state, k_spinlock_k
 
 		z_thread_release(thread);
 
+		/* Capture the running thread before an ISR abort installs the dummy. */
+		bool self = (thread == _current);
+#ifdef CONFIG_THREAD_DETACH
+		bool reap = k_thread_is_detached(thread);
+#else
+		bool reap = false;
+#endif
+
 		/* Do this "set _current to dummy" step last so that
 		 * subsystems above can rely on _current being
 		 * unchanged.  Disabled for posix as that arch
@@ -747,6 +755,7 @@ static void halt_thread(struct k_thread *thread, uint8_t new_state, k_spinlock_k
 		 * thread_halt_spin()).
 		 */
 		z_smp_clear_halting(thread);
+		z_thread_retire(thread, self, reap);
 	}
 }
 
