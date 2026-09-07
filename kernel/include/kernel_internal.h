@@ -72,7 +72,7 @@ struct k_kernel_init_post_entry {
 		.init_fn = (_fn),                                              \
 	}
 
-#ifdef CONFIG_THREAD_RESULT
+#if defined(CONFIG_THREAD_RESULT) || defined(CONFIG_THREAD_SPECIFIC_STORAGE)
 FUNC_NORETURN void z_thread_teardown(void);
 #endif
 
