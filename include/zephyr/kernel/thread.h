@@ -131,6 +131,11 @@ struct _thread_base {
 #ifdef CONFIG_SCHED_THREAD_USAGE
 	struct k_cycle_stats  usage;   /* Track thread usage statistics */
 #endif /* CONFIG_SCHED_THREAD_USAGE */
+
+#ifdef CONFIG_THREAD_RESULT
+	/** Thread result or return value */
+	atomic_t result;
+#endif
 };
 
 typedef struct _thread_base _thread_base_t;
