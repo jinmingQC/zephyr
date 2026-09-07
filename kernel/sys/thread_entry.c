@@ -13,6 +13,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/arch/cfi.h>
+#include <kernel_internal.h>
 
 #ifdef CONFIG_CURRENT_THREAD_USE_TLS
 Z_THREAD_LOCAL k_tid_t z_tls_current;
@@ -59,7 +60,11 @@ FUNC_NORETURN void z_thread_entry(k_thread_entry_t entry,
 #endif	/* CONFIG_STACK_CANARIES_TLS */
 	entry(p1, p2, p3);
 
+#ifdef CONFIG_THREAD_SPECIFIC_STORAGE
+	z_thread_teardown();
+#else
 	k_thread_abort(k_current_get());
+#endif
 
 	/*
 	 * Compiler can't tell that k_thread_abort() won't return and issues a
