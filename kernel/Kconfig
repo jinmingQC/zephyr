@@ -233,6 +233,12 @@ config THREAD_SPECIFIC_STORAGE_DESTRUCTOR_ITERATIONS
 
 endif
 
+config THREAD_DETACH
+	bool "Detached threads"
+	help
+	  Say 'Y' here to support detached threads. Detached threads are not joinable and
+	  terminate only by running to completion, being aborted or exiting.
+
 config THREAD_CUSTOM_DATA
 	bool "Thread custom data"
 	help
