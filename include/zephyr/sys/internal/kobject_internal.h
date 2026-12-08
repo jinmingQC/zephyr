@@ -30,9 +30,6 @@ struct z_stack_data {
 
 /* Object extra data. Only some objects use this, determined by object type */
 union k_object_data {
-	/* Backing mutex for K_OBJ_SYS_MUTEX */
-	struct k_mutex *mutex;
-
 	/* Numerical thread ID for K_OBJ_THREAD */
 	unsigned int thread_id;
 

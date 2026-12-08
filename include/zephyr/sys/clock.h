@@ -291,6 +291,18 @@ typedef struct {
 } k_timepoint_t;
 
 /**
+ * @brief Get the current tick count, as a system call
+ *
+ * Functionally equivalent to sys_clock_tick_get(), but callable from user
+ * mode: the timepoint helpers below execute in the caller's context, so a
+ * user-mode caller must reach the tick counter through a system call
+ * rather than reading it under the kernel's timeout lock.
+ *
+ * @return the current system uptime in ticks
+ */
+__syscall int64_t sys_clock_ticks(void);
+
+/**
  * @brief Calculate a timepoint value
  *
  * Returns a timepoint corresponding to the expiration (relative to an
@@ -306,7 +318,26 @@ typedef struct {
  * @see sys_timepoint_timeout()
  * @see sys_timepoint_expired()
  */
-k_timepoint_t sys_timepoint_calc(k_timeout_t timeout);
+static inline k_timepoint_t sys_timepoint_calc(k_timeout_t timeout)
+{
+	k_timepoint_t timepoint;
+
+	if (K_TIMEOUT_EQ(timeout, Z_FOREVER)) {
+		timepoint.tick = UINT64_MAX;
+	} else if (K_TIMEOUT_EQ(timeout, Z_TIMEOUT_NO_WAIT)) {
+		timepoint.tick = 0;
+	} else {
+		k_ticks_t dt = timeout.ticks;
+
+		if (Z_IS_TIMEOUT_RELATIVE(timeout)) {
+			timepoint.tick = (uint64_t)(sys_clock_ticks() + MAX(1, dt));
+		} else {
+			timepoint.tick = (uint64_t)Z_TICK_ABS(dt);
+		}
+	}
+
+	return timepoint;
+}
 
 /**
  * @brief Remaining time to given timepoint
@@ -321,7 +352,21 @@ k_timepoint_t sys_timepoint_calc(k_timeout_t timeout);
  *
  * @see sys_timepoint_calc()
  */
-k_timeout_t sys_timepoint_timeout(k_timepoint_t timepoint);
+static inline k_timeout_t sys_timepoint_timeout(k_timepoint_t timepoint)
+{
+	uint64_t now, remaining;
+
+	if (timepoint.tick == UINT64_MAX) {
+		return Z_FOREVER;
+	}
+	if (timepoint.tick == 0) {
+		return Z_TIMEOUT_NO_WAIT;
+	}
+
+	now = (uint64_t)sys_clock_ticks();
+	remaining = (timepoint.tick > now) ? (timepoint.tick - now) : 0;
+	return Z_TIMEOUT_TICKS((k_ticks_t)remaining);
+}
 
 /**
  * @brief Compare two timepoint values.
@@ -415,12 +460,27 @@ static inline bool sys_timepoint_expired(k_timepoint_t timepoint)
 #define SYS_CLOCK_MONOTONIC 4
 
 /**
+ * @brief A mask useful for selecting a clock from the SYS_CLOCK_MASK family.
+ *
+ * This mask can be used to select a clock from the SYS_CLOCK_MASK family.
+ */
+ #define SYS_CLOCK_MASK BIT_MASK(3)
+
+/**
  * @brief The flag used for specifying absolute timeouts
  *
  * This flag may be passed to @ref sys_clock_nanosleep to indicate the requested timeout is an
  * absolute time with respect to the specified clock.
  */
 #define SYS_TIMER_ABSTIME 4
+
+/**
+ * @brief The flag used for a sleep that a signal handler always ends
+ *
+ * This flag may be passed to @ref sys_clock_nanosleep so that it fails with -EINTR when a caught
+ * signal interrupts it, even after a handler installed with @c K_SIG_SA_RESTART.
+ */
+#define SYS_TIMER_NO_RESTART 8
 
 /** @cond INTERNAL_HIDDEN */
 /* forward declaration as workaround for time.h */
@@ -493,6 +553,10 @@ __syscall int sys_clock_settime(int clock_id, const struct timespec *tp);
  * @retval 0 on success.
  * @retval -EINVAL when an invalid @a clock_id, when @a rqtp contains nanoseconds outside of the
  *         range `[0, 999999999]`, or when @a rqtp contains a negative value.
+ * @retval -EINTR when a caught signal interrupted the sleep. After a handler installed with
+ *         @c K_SIG_SA_RESTART the sleep goes on to its original end instead, unless
+ *         @kconfig{CONFIG_SYS_CLOCK_NANOSLEEP_RESTART} is disabled or @a flags includes
+ *         @ref SYS_TIMER_NO_RESTART.
  */
 __syscall int sys_clock_nanosleep(int clock_id, int flags, const struct timespec *rqtp,
 				  struct timespec *rmtp);

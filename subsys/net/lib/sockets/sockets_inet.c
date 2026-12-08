@@ -36,6 +36,8 @@ LOG_MODULE_DECLARE(net_sock, CONFIG_NET_SOCKETS_LOG_LEVEL);
 #include "sockets_internal.h"
 #include "../../ip/tcp_internal.h"
 #include "../../ip/net_private.h"
+
+#include <kernel_internal.h>
 #if defined(CONFIG_NET_UDP_OPTIONS)
 #include "../../ip/udp_internal.h"
 #endif
@@ -528,8 +530,21 @@ int zsock_connect_ctx(struct net_context *ctx, const struct net_sockaddr *addr,
 			return -1;
 		}
 
-		errno = EALREADY;
-		return -1;
+		if ((net_context_get_type(ctx) != NET_SOCK_STREAM) || !z_sig_restarting()) {
+			errno = EALREADY;
+			return -1;
+		}
+
+		/* the connect a signal interrupted waits on for the connection it started */
+		k_mutex_lock(&ctx->lock, K_FOREVER);
+		ret = net_tcp_connect_wait(ctx, timeout);
+		k_mutex_unlock(&ctx->lock);
+		if (ret < 0) {
+			errno = -ret;
+			return -1;
+		}
+
+		return 0;
 	}
 
 	if (sock_is_nonblock(ctx)) {
@@ -1096,9 +1111,28 @@ int zsock_wait_data(struct net_context *ctx, k_timeout_t *timeout)
 	}
 
 	if (k_fifo_is_empty(&ctx->recv_q)) {
+		const bool restart = K_TIMEOUT_EQ(*timeout, K_FOREVER) ||
+				     IS_ENABLED(CONFIG_NET_SOCKETS_TIMEOUT_RESTART);
+		const k_timepoint_t end = z_sig_deadline(*timeout);
+		unsigned long token;
+
 		/* Wait for the data to arrive but without holding a lock */
-		ret = k_condvar_wait(&ctx->cond.recv, ctx->cond.lock,
-				     *timeout);
+		do {
+			bool interrupted = !z_sig_pend_begin(&token);
+
+			if (!interrupted) {
+				ret = k_condvar_wait(&ctx->cond.recv, ctx->cond.lock,
+						     sys_timepoint_timeout(end));
+				interrupted = z_sig_pend_end(token);
+			}
+			if (interrupted) {
+				if (!z_sig_interrupted(token, restart, end)) {
+					return -EINTR;
+				}
+				ret = -EINTR;
+			}
+			/* a signal that is not to be delivered: wait on */
+		} while (ret == -EINTR);
 		if (ret < 0) {
 			return ret;
 		}
@@ -1702,7 +1736,7 @@ static ssize_t zsock_recv_stream_timed(struct net_context *ctx, struct net_msghd
 		available_len = msg->msg_iov[iovec].iov_len;
 	}
 
-	for (end = sys_timepoint_calc(timeout); max_len > 0; timeout = sys_timepoint_timeout(end)) {
+	for (end = z_sig_deadline(timeout); max_len > 0; timeout = sys_timepoint_timeout(end)) {
 
 		/* Drain any buffered data before reporting a pending error or
 		 * EOF. This ensures data received before the connection was

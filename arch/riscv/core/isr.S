@@ -130,6 +130,9 @@ GTEXT(z_riscv_fatal_error)
 GTEXT(z_get_next_switch_handle)
 GTEXT(z_riscv_switch)
 GTEXT(z_riscv_thread_start)
+#ifdef CONFIG_RISCV_MMU
+GTEXT(z_riscv_userspace_enter)
+#endif
 
 #ifdef CONFIG_TRACING
 GTEXT(sys_trace_isr_enter)
@@ -148,6 +151,10 @@ GTEXT(__soc_handle_all_irqs)
 GTEXT(z_riscv_custom_stack_guard_enable)
 GTEXT(z_riscv_custom_stack_guard_disable)
 #endif /* CONFIG_CUSTOM_STACK_GUARD */
+
+#if defined(CONFIG_SYSCALL_RETURN_HOOK) && defined(CONFIG_USERSPACE)
+GTEXT(z_sig_handle)
+#endif
 
 /* exports */
 GTEXT(_isr_wrapper)
@@ -204,6 +211,14 @@ SECTION_FUNC(exception.entry, _isr_wrapper)
 	 * can't overflow the privileged stack. The esf will be allocated
 	 * later but it is safe to store our saved user sp here. */
 	sr t0, (-__struct_arch_esf_SIZEOF + __struct_arch_esf_sp_OFFSET)(sp)
+
+#ifdef CONFIG_RISCV_MMU
+	/* Switch to kernel address space before touching any kernel data. */
+	la t1, z_riscv_kernel_satp_val
+	lr t1, 0(t1)
+	csrw satp, t1
+	RISCV_MMU_SWITCH_FENCE
+#endif /* CONFIG_RISCV_MMU */
 
 	/* Make sure tls pointer is sane */
 	lr t0, ___cpu_t_current_OFFSET(s0)
@@ -428,7 +443,18 @@ no_fp:	/* increment _current->arch.exception_depth */
 	 * kernel thread.
 	 */
 	li t1, EXC_SYSCALL
+#if defined(CONFIG_RISCV_S_MODE) && defined(CONFIG_USERSPACE)
+	bne t0, t1, 2f
+	/* a breakpoint taken in user mode is a fault, not a kernel system call */
+	csrr t1, RV_STATUS
+	li t2, STATUS_PP
+	and t1, t1, t2
+	beqz t1, 2f
+	j is_kernel_syscall
+2:
+#else
 	beq t0, t1, is_kernel_syscall
+#endif /* CONFIG_RISCV_S_MODE && CONFIG_USERSPACE */
 
 #ifdef CONFIG_USERSPACE
 
@@ -644,6 +670,18 @@ is_user_syscall:
 	 */
 	SOC_SYSCALL_INTMASK
 #endif
+#if defined(CONFIG_SYSCALL_RETURN_HOOK) && defined(CONFIG_SIGNAL)
+	/*
+	 * The return value overwrites a0: keep the a0 the call was entered with for a restart
+	 * (arch_sig_restart()). Done before IRQs are enabled, while s0 still names this CPU.
+	 */
+	lr t1, ___cpu_t_current_OFFSET(s0)
+	li t2, __thread_sig_user_a0_in_OFFSET
+	add t1, t1, t2
+	lr t2, __struct_arch_esf_a0_OFFSET(sp)
+	sr t2, 0(t1)
+#endif
+
 	/* It is safe to re-enable IRQs now. */
 	csrs RV_STATUS, STATUS_IE
 
@@ -716,8 +754,90 @@ valid_syscall_id:
 	addi sp, sp, 4
 #endif /* CONFIG_RISCV_ISA_RV32E */
 
+	/*
+	 * Mask IRQs before touching per-thread state again: the body may have blocked and
+	 * resumed on another CPU than the one s0 names, so reload it.
+	 */
+	csrc RV_STATUS, STATUS_IE
+	get_current_cpu s0
+
 	/* Update a0 (return value) on the stack */
 	sr a0, __struct_arch_esf_a0_OFFSET(sp)
+
+#ifdef CONFIG_SYSCALL_RETURN_HOOK
+	/* reload the syscall id: t0 is caller-saved and the syscall may have clobbered it */
+	lr t0, __struct_arch_esf_t0_OFFSET(sp)
+
+	li t1, K_SYSCALL_K_SIG_ACTION
+	beq t0, t1, skip_z_sig_handle
+	li t1, K_SYSCALL_K_SIG_CURRENT
+	beq t0, t1, skip_z_sig_handle
+	li t1, K_SYSCALL_K_SIG_RETURN
+	beq t0, t1, z_sig_return_restore
+
+	mv a0, sp
+	call z_sig_handle
+	beqz a0, skip_z_sig_handle
+
+	/*
+	 * z_sig_handle() redirected the return path into the signal trampoline. The trampoline
+	 * chain clobbers the callee-saved registers per the ABI and k_sig_return() resumes the
+	 * interrupted context without unwinding, so capture them now: at this point they still
+	 * hold the interrupted context's values (s0 is preserved via the esf).
+	 */
+	lr t1, ___cpu_t_current_OFFSET(s0)
+	li t2, __thread_sig_user_s_OFFSET
+	add t1, t1, t2
+	sr s1, (0*RV_REGSIZE)(t1)
+#if !defined(CONFIG_RISCV_ISA_RV32E)
+	sr s2, (1*RV_REGSIZE)(t1)
+	sr s3, (2*RV_REGSIZE)(t1)
+	sr s4, (3*RV_REGSIZE)(t1)
+	sr s5, (4*RV_REGSIZE)(t1)
+	sr s6, (5*RV_REGSIZE)(t1)
+	sr s7, (6*RV_REGSIZE)(t1)
+	sr s8, (7*RV_REGSIZE)(t1)
+	sr s9, (8*RV_REGSIZE)(t1)
+	sr s10, (9*RV_REGSIZE)(t1)
+	sr s11, (10*RV_REGSIZE)(t1)
+#endif
+	j skip_z_sig_handle
+
+z_sig_return_restore:
+	lr t1, ___cpu_t_current_OFFSET(s0)
+
+	/* the return-value store above overwrote the resumed context's a0 */
+	li t2, __thread_sig_user_a0_OFFSET
+	add t2, t1, t2
+	lr t0, 0(t2)
+	sr t0, __struct_arch_esf_a0_OFFSET(sp)
+
+	/* and its call number, which named this return k_sig_return()'s until now */
+	li t2, __thread_sig_user_t0_OFFSET
+	add t2, t1, t2
+	lr t0, 0(t2)
+	sr t0, __struct_arch_esf_t0_OFFSET(sp)
+
+	/* restore the callee-saved registers captured when the trampoline was entered */
+	li t2, __thread_sig_user_s_OFFSET
+	add t1, t1, t2
+	lr s1, (0*RV_REGSIZE)(t1)
+#if !defined(CONFIG_RISCV_ISA_RV32E)
+	lr s2, (1*RV_REGSIZE)(t1)
+	lr s3, (2*RV_REGSIZE)(t1)
+	lr s4, (3*RV_REGSIZE)(t1)
+	lr s5, (4*RV_REGSIZE)(t1)
+	lr s6, (5*RV_REGSIZE)(t1)
+	lr s7, (6*RV_REGSIZE)(t1)
+	lr s8, (7*RV_REGSIZE)(t1)
+	lr s9, (8*RV_REGSIZE)(t1)
+	lr s10, (9*RV_REGSIZE)(t1)
+	lr s11, (10*RV_REGSIZE)(t1)
+#endif
+
+skip_z_sig_handle:
+#endif
+
 
 	/* Disable IRQs again before leaving */
 	csrc RV_STATUS, STATUS_IE
@@ -972,6 +1092,16 @@ fp_trap_exit:
 	add t0, sp, __struct_arch_esf_SIZEOF
 	sr t0, _curr_cpu_arch_user_exc_sp(s0)
 
+#ifdef CONFIG_RISCV_MMU
+	/* Switch to the thread's domain SATP before returning to user mode.
+	 * This code runs from the exception.entry section which has PTE_USER=0
+	 * in the domain page tables, so S-mode can safely execute it. */
+	lr t0, ___cpu_t_current_OFFSET(s0)
+	lr t0, _thread_offset_to_satp(t0)
+	csrw satp, t0
+	RISCV_MMU_SWITCH_FENCE
+#endif /* CONFIG_RISCV_MMU */
+
 	j 2f
 1:
 	/*
@@ -1003,3 +1133,25 @@ fp_trap_exit:
 #endif /* CONFIG_RISCV_SOC_HAS_ISR_STACKING */
 
 	TRAP_RET
+
+#ifdef CONFIG_RISCV_MMU
+/*
+ * z_riscv_userspace_enter - switch to domain SATP and SRET to user mode
+ *
+ * Called from arch_user_mode_enter() once sepc and sstatus are configured.
+ * Prototype:
+ *   void z_riscv_userspace_enter(k_thread_entry_t entry, void *p1,
+ *                                void *p2, void *p3,
+ *                                unsigned long user_sp,
+ *                                uintptr_t domain_satp);
+ * Arguments: a0=entry, a1=p1, a2=p2, a3=p3, a4=user_sp, a5=domain_satp
+ *
+ * MUST live in exception.entry so that the csrw satp + sret sequence
+ * executes from a page with PTE_USER=0 in the domain SATP.
+ */
+SECTION_FUNC(exception.entry, z_riscv_userspace_enter)
+	csrw satp, a5
+	RISCV_MMU_SWITCH_FENCE
+	mv sp, a4
+	TRAP_RET
+#endif /* CONFIG_RISCV_MMU */
