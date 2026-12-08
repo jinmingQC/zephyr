@@ -435,7 +435,7 @@ static void oversize_func(void *arg1, void *arg2, void *arg3)
  * thread's privileged stack on some architectures. k_thread_create() from
  * user mode must only accept a stack size the stack object was allocated
  * for, otherwise the user stack region could cover the privileged stack.
- * Skipped when heap allocation is not the preferred allocator.
+ * Skipped unless the test uses heaps for all stack allocations.
  *
  * Test steps:
  * - Allocate a user stack and a thread object.
@@ -458,20 +458,20 @@ ZTEST(dynamic_thread_stack, test_dynamic_thread_stack_user_oversize)
 	struct k_thread *dyn_th;
 	k_tid_t tid;
 
-	if (!IS_ENABLED(CONFIG_DYNAMIC_THREAD_PREFER_ALLOC) ||
-	    !IS_ENABLED(CONFIG_DYNAMIC_THREAD_ALLOC) ||
-	    !IS_ENABLED(CONFIG_USERSPACE)) {
+	if (!IS_ENABLED(CONFIG_USERSPACE) ||
+	    !IS_ENABLED(CONFIG_SYS_THREAD_STACK_ALLOC_HEAP) ||
+	    SYS_THREAD_STACK_MIN != 0 || CONFIG_SYS_THREAD_STACK_MAX < ARRAY_SIZE(stack)) {
 		ztest_test_skip();
 	}
 
-	stack[0] = k_thread_stack_alloc(CONFIG_DYNAMIC_THREAD_STACK_SIZE, K_USER);
+	stack[0] = k_thread_stack_alloc(CONFIG_SYS_THREAD_STACK_SIZE, K_USER);
 	zassert_not_null(stack[0]);
-	stack[1] = k_thread_stack_alloc(CONFIG_DYNAMIC_THREAD_STACK_SIZE, K_USER);
+	stack[1] = k_thread_stack_alloc(CONFIG_SYS_THREAD_STACK_SIZE, K_USER);
 	zassert_not_null(stack[1]);
 	dyn_th = k_object_alloc(K_OBJ_THREAD);
 	zassert_not_null(dyn_th);
 
-	tid = k_thread_create(&th, stack[0], CONFIG_DYNAMIC_THREAD_STACK_SIZE, oversize_func,
+	tid = k_thread_create(&th, stack[0], CONFIG_SYS_THREAD_STACK_SIZE, oversize_func,
 			      stack[1], dyn_th, NULL, 0, K_USER, K_FOREVER);
 	k_thread_access_grant(tid, stack[1], dyn_th);
 
@@ -498,12 +498,12 @@ ZTEST(dynamic_thread_stack, test_dynamic_thread_stack_user_oversize)
  * k_thread_stack_alloc() shares its allocation with the thread's privileged
  * stack. The privileged stack must not be part of the stack object, whose
  * size bounds the stack size user mode threads may request. Stacks larger
- * than CONFIG_DYNAMIC_THREAD_STACK_SIZE may be less aligned than the stack
+ * than CONFIG_SYS_THREAD_STACK_SIZE may be less aligned than the stack
  * object alignment, so they are checked too. Skipped on other
  * configurations.
  *
  * Test steps:
- * - Allocate as many user stacks of CONFIG_DYNAMIC_THREAD_STACK_SIZE, and
+ * - Allocate as many user stacks of CONFIG_SYS_THREAD_STACK_SIZE, and
  *   then of one and a half times that size, as the heap holds, up to four.
  * - Look up the privileged stack and the stack object size of each.
  *
@@ -517,13 +517,13 @@ ZTEST(dynamic_thread_stack, test_dynamic_thread_stack_priv_outside_obj)
 #if defined(CONFIG_USERSPACE) && defined(CONFIG_GEN_PRIV_STACKS) &&                              \
 	(defined(CONFIG_ARM_MPU) || defined(CONFIG_ARC_MPU) || defined(CONFIG_RISCV_PMP))
 	const size_t sizes[] = {
-		CONFIG_DYNAMIC_THREAD_STACK_SIZE,
-		CONFIG_DYNAMIC_THREAD_STACK_SIZE + CONFIG_DYNAMIC_THREAD_STACK_SIZE / 2,
+		CONFIG_SYS_THREAD_STACK_SIZE,
+		CONFIG_SYS_THREAD_STACK_SIZE + CONFIG_SYS_THREAD_STACK_SIZE / 2,
 	};
 	k_thread_stack_t *stack[4];
 
-	if (!IS_ENABLED(CONFIG_DYNAMIC_THREAD_PREFER_ALLOC) ||
-	    !IS_ENABLED(CONFIG_DYNAMIC_THREAD_ALLOC)) {
+	if (!IS_ENABLED(CONFIG_SYS_THREAD_STACK_ALLOC_HEAP) ||
+	    SYS_THREAD_STACK_MIN != 0 || CONFIG_SYS_THREAD_STACK_MAX == 0) {
 		ztest_test_skip();
 	}
 

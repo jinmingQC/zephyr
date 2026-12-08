@@ -53,6 +53,14 @@ tests:
       - CONFIG_SYS_THREAD_STACK_MAX=3
       - CONFIG_TEST_USERSPACE=y
       - CONFIG_USERSPACE=y
+      # On RISC-V, power-of-two PMP regions with stack guards reserve the
+      # guard in user stack objects, for
+      # test_dynamic_thread_stack_priv_outside_obj. The sizes are the 32-bit
+      # defaults, so that 64-bit stacks fit in the heap.
+      - arch:riscv:CONFIG_PMP_POWER_OF_TWO_ALIGNMENT=y
+      - arch:riscv:CONFIG_HW_STACK_PROTECTION=y
+      - arch:riscv:CONFIG_SYS_THREAD_STACK_SIZE=1024
+      - arch:riscv:CONFIG_PMP_STACK_GUARD_MIN_SIZE=512
   kernel.threads.dynamic_thread.stack.pool.no_alloc.no_user:
     extra_configs:
       # 100
@@ -101,11 +109,3 @@ tests:
       - CONFIG_DEMAND_PAGING=y
       - CONFIG_BACKING_STORE_RAM=y
       - CONFIG_EVICTION_NRU=y
-      # On RISC-V, power-of-two PMP regions with stack guards reserve the
-      # guard in user stack objects, for
-      # test_dynamic_thread_stack_priv_outside_obj. The sizes are the 32-bit
-      # defaults, so that 64-bit stacks fit in the heap.
-      - arch:riscv:CONFIG_PMP_POWER_OF_TWO_ALIGNMENT=y
-      - arch:riscv:CONFIG_HW_STACK_PROTECTION=y
-      - arch:riscv:CONFIG_SYS_THREAD_STACK_SIZE=1024
-      - arch:riscv:CONFIG_PMP_STACK_GUARD_MIN_SIZE=512
