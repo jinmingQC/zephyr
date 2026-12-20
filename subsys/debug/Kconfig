@@ -265,6 +265,8 @@ config DEBUG_THREAD_INFO
 rsource "coredump/Kconfig"
 rsource "symtab/Kconfig"
 rsource "zassert/Kconfig"
+rsource "debugpoint/Kconfig"
+rsource "watchpoint/Kconfig"
 endmenu
 
 rsource "gdbstub/Kconfig"
