@@ -850,6 +850,24 @@ config RISCV_TRAP_HANDLER_ALIGNMENT
 	  the format of MTVEC register which is RISC-V platform-specific.
 	  The minimum alignment is 4 bytes according to the Spec.
 
+config RISCV_HAS_DEBUG_TRIGGER
+	bool
+	default y if QEMU_TARGET
+	default y if RISCV_ISA_EXT_SDTRIG
+	help
+	  Platforms without Sdtrig ISA metadata may select this if every
+	  participating hart implements the tselect, tdata1 and tdata2 CSRs.
+
+config ARCH_HAS_WATCHPOINT
+	default y if RISCV_HAS_DEBUG_TRIGGER && RISCV_M_MODE
+
+config RISCV_HAS_TCONTROL
+	bool
+	help
+	  Platforms may select this if all participating harts implement the
+	  optional tcontrol CSR. The debugpoint backend sets MTE and MPTE
+	  to allow triggers to fire in M-mode.
+
 config ARCH_HAS_SINGLE_THREAD_SUPPORT
 	default y if !SMP
 
