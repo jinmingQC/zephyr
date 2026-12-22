@@ -7,6 +7,12 @@ common:
 tests:
   kernel.threads.apis:
     min_flash: 34
+  kernel.threads.apis.tss_only:
+    min_flash: 34
+    integration_platforms:
+      - mps2/an385
+    extra_configs:
+      - CONFIG_THREAD_RESULT=n
   kernel.threads.apis.cpu_mask:
     min_flash: 34
     depends_on:
