@@ -6,6 +6,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/thread.h>
+#include <zephyr/sys/sem.h>
 #include <zephyr/ztest.h>
 
 
@@ -45,7 +46,7 @@ ZTEST_USER(sys_thread, test_thread_pool)
 
 static ZTEST_BMEM sys_thread_once_t once = SYS_THREAD_ONCE_INIT;
 static ZTEST_BMEM int once_count;
-static ZTEST_BMEM bool once_started;
+static ZTEST_BMEM struct sys_sem once_started;
 
 static void once_func(void)
 {
@@ -54,7 +55,7 @@ static void once_func(void)
 
 static void once_slow(void)
 {
-	once_started = true;
+	zassert_ok(sys_sem_give(&once_started));
 	k_msleep(20);
 	++once_count;
 }
@@ -71,7 +72,7 @@ static void once_reset(void)
 {
 	once = (sys_thread_once_t)SYS_THREAD_ONCE_INIT;
 	once_count = 0;
-	once_started = false;
+	zassert_ok(sys_sem_init(&once_started, 0, 1));
 }
 
 static void once_single(void)
@@ -98,9 +99,7 @@ static void once_contended(void)
 
 	zassert_ok(sys_thread_create(&th, NULL, 0, 0, once_entry, once_slow, NULL, NULL,
 				     K_LOWEST_APPLICATION_THREAD_PRIO, K_INHERIT_PERMS));
-	while (!once_started) {
-		k_msleep(1);
-	}
+	zassert_ok(sys_sem_take(&once_started, K_SECONDS(5)));
 
 	/* must block until the initializer in th completes */
 	sys_thread_once(&once, once_slow);
