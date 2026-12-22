@@ -33,6 +33,7 @@ config SYS_THREAD_STACK_MAX
 
 config SYS_THREAD_STACK_MIN
 	int "Minimum size of system k_thread_stack_t pool"
+	default 1 if COMMON_LIBC_THRD
 	default 0
 	help
 	  This value represents the minimum number of thread stacks that are guaranteed to be
@@ -82,6 +83,7 @@ config SYS_THREAD_THREAD_MAX
 
 config SYS_THREAD_THREAD_MIN
 	int "Minimum size of system k_thread pool"
+	default 1 if COMMON_LIBC_THRD
 	default 0
 	help
 	  This value represents the minimum number of threads that are guaranteed to be
