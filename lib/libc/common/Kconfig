@@ -106,13 +106,17 @@ config COMMON_LIBC_STRNLEN
 
 config COMMON_LIBC_THRD
 	bool "C11 <threads.h> API support"
-	depends on SYS_THREAD
+	depends on MULTITHREADING
+	default y if POSIX_API && DYNAMIC_THREAD
+	select SYS_THREAD
 	select THREAD_DETACH
 	select THREAD_RESULT
 	select THREAD_SPECIFIC_STORAGE
-	default y
 	help
-	  Common implementation of C11 <threads.h> API.
+	  Enable native C11 threads. The shared pools reserve one thread
+	  and one stack by default. Set SYS_THREAD_THREAD_MIN and
+	  SYS_THREAD_STACK_MIN to reserve more concurrent threads.
+	  Thread-specific values require space in the system heap.
 
 config COMMON_LIBC_REMOVE
 	bool "Common C library remove"
