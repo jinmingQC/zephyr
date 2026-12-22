@@ -10,11 +10,12 @@
 #include <threads.h>
 #include <time.h>
 
+#include <zephyr/sys/sem.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
 static ZTEST_BMEM size_t number_of_calls;
-static ZTEST_BMEM bool once_started;
+static ZTEST_BMEM struct sys_sem once_started;
 static ZTEST_DMEM once_flag flag = ONCE_FLAG_INIT;
 
 static void once_func(void)
@@ -24,7 +25,7 @@ static void once_func(void)
 
 static void once_slow(void)
 {
-	once_started = true;
+	zassert_ok(sys_sem_give(&once_started));
 	thrd_sleep(&(struct timespec){.tv_nsec = 20 * NSEC_PER_MSEC}, NULL);
 	number_of_calls++;
 }
@@ -53,12 +54,10 @@ static void call_once_contended(void)
 
 	flag = (once_flag)ONCE_FLAG_INIT;
 	number_of_calls = 0;
-	once_started = false;
+	zassert_ok(sys_sem_init(&once_started, 0, 1));
 
 	zassert_equal(thrd_success, thrd_create(&th, once_thread, once_slow));
-	while (!once_started) {
-		thrd_sleep(&(struct timespec){.tv_nsec = NSEC_PER_MSEC}, NULL);
-	}
+	zassert_ok(sys_sem_take(&once_started, K_SECONDS(5)));
 
 	/* must block until the initializer in th completes */
 	call_once(&flag, once_slow);

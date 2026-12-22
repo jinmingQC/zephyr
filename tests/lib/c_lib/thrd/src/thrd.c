@@ -10,6 +10,7 @@
 #include <threads.h>
 
 #include <zephyr/sys/clock.h>
+#include <zephyr/sys/sem.h>
 #include <zephyr/sys/timeutil.h>
 #include <zephyr/ztest.h>
 
@@ -128,30 +129,52 @@ ZTEST_USER(libc_thrd, test_thrd_current_equal)
 	zassert_equal(thrd_success, thrd_join(child, NULL));
 }
 
-static ZTEST_BMEM bool detached_thread_is_probably_done;
+static ZTEST_BMEM struct sys_sem release_worker;
+static ZTEST_BMEM struct sys_sem worker_done;
 
-static int thrd_detach_fn(void *arg)
+static int blocked_worker(void *arg)
 {
-	ARG_UNUSED(arg);
+	zassert_ok(sys_sem_take(&release_worker, K_SECONDS(5)));
+	if (arg != NULL) {
+		zassert_ok(sys_sem_give(&worker_done));
+	}
 
-	struct timespec duration = {1, 0};
-	thrd_sleep(&duration, NULL);
-
-	detached_thread_is_probably_done = true;
 	return SEVENTY_THREE;
 }
 
 ZTEST_USER(libc_thrd, test_thrd_detach)
 {
-	zassert_equal(thrd_success, thrd_create(&thr, thrd_detach_fn, NULL));
+	zassert_ok(sys_sem_init(&release_worker, 0, 1));
+	zassert_ok(sys_sem_init(&worker_done, 0, 1));
+	zassert_equal(thrd_success, thrd_create(&thr, blocked_worker, &worker_done));
 	zassert_equal(thrd_success, thrd_detach(thr));
+	/* The worker still owns its slot while waiting for the release. */
 	zassert_equal(thrd_error, thrd_join(thr, NULL));
+	zassert_ok(sys_sem_give(&release_worker));
+	zassert_ok(sys_sem_take(&worker_done, K_SECONDS(5)));
+}
 
-	do {
-		k_msleep(100);
-	} while (!detached_thread_is_probably_done);
+ZTEST_USER(libc_thrd, test_pool_exhaustion_and_reuse)
+{
+	thrd_t workers[CONFIG_SYS_THREAD_THREAD_MAX];
+	thrd_t extra;
 
-	zassert_equal(thrd_error, thrd_join(thr, NULL));
+	zassert_ok(sys_sem_init(&release_worker, 0, ARRAY_SIZE(workers)));
+	for (size_t i = 0; i < ARRAY_SIZE(workers); ++i) {
+		zassert_equal(thrd_success, thrd_create(&workers[i], blocked_worker, NULL));
+	}
+
+	zassert_equal(thrd_nomem, thrd_create(&extra, thrd_create_join_fn, NULL));
+
+	for (size_t i = 0; i < ARRAY_SIZE(workers); ++i) {
+		zassert_ok(sys_sem_give(&release_worker));
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(workers); ++i) {
+		zassert_equal(thrd_success, thrd_join(workers[i], NULL));
+	}
+
+	zassert_equal(thrd_success, thrd_create(&extra, thrd_create_join_fn, NULL));
+	zassert_equal(thrd_success, thrd_join(extra, NULL));
 }
 
 ZTEST_USER(libc_thrd, test_thrd_reuse)
