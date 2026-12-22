@@ -21,28 +21,9 @@ ZTEST_BMEM static int dtor_count;
 static K_SEM_DEFINE(tss_held, 0, 1);
 static K_SEM_DEFINE(tss_release, 0, 1);
 
-static void entry(void *arg1, void *arg2, void *arg3);
-
-/* array of thread stacks */
-#define K_THREAD_ARRAY_DEFINE_ELEM(idx, name_base, stack_size, entry, prio, options, delay)        \
-	K_THREAD_DEFINE(name_base##_##idx, stack_size, entry, NULL, NULL, NULL, prio, options,     \
-			delay)
-
-#define K_THREAD_ARRAY_ELEM_ID(idx, name_base) &_k_thread_obj_##name_base##_##idx
-
-#define K_THREAD_ARRAY_STACK_ELEM_ID(idx, name_base)                                               \
-	(k_thread_stack_t *)&_k_thread_stack_##name_base##_##idx
-
-#define K_THREAD_ARRAY_DEFINE_STATIC(name, num, stack_size, entry, prio, options, delay)           \
-	LISTIFY(num, K_THREAD_ARRAY_DEFINE_ELEM, (;), \
-		  name, stack_size, entry, prio, options, delay);      \
-	ZTEST_DMEM __maybe_unused static struct k_thread *name[] = {                               \
-		LISTIFY(num, K_THREAD_ARRAY_ELEM_ID, (,), name) };                                    \
-	ZTEST_DMEM __maybe_unused static k_thread_stack_t *name##_stack[] = {                      \
-		LISTIFY(num, K_THREAD_ARRAY_STACK_ELEM_ID, (,), name) }
-
-K_THREAD_ARRAY_DEFINE_STATIC(thread, N_THR, CONFIG_ZTEST_STACK_SIZE, entry, K_PRIO_PREEMPT(10),
-			     K_USER, K_TICKS_FOREVER);
+static struct k_thread workers[N_THR];
+static K_THREAD_STACK_ARRAY_DEFINE(stacks, N_THR, CONFIG_ZTEST_STACK_SIZE);
+static ZTEST_BMEM k_tid_t thread[N_THR];
 
 static int get_thread_index(void)
 {
@@ -111,6 +92,11 @@ static void entry(void *arg1, void *arg2, void *arg3)
 		for (int i = 0; i < N_KEY; i++) {
 			zassert_ok(k_thread_setspecific(keys[i], INT_TO_POINTER(0x42 + i)));
 		}
+#ifdef CONFIG_THREAD_RESULT
+		if (k_current_get() == thread[1]) {
+			k_thread_exit(NULL);
+		}
+#endif
 	}
 
 	if (entry_mode == 5) {
@@ -267,11 +253,8 @@ static void make_keys_with_dtor(void)
 
 ZTEST_USER(threads_tss, test_thread_specific_data_destructor)
 {
-	/*
-	 * In this test, we set thread-specific values in the child thread, but intentionally do not
-	 * delete them, in order to verify that they are destroyed via graceful thread termination
-	 * with k_thread_exit().
-	 */
+	/* Exercise ordinary return and, when available, explicit thread exit. */
+	dtor_count = 0;
 	make_keys_with_dtor();
 
 	entry_mode = 4;
@@ -288,7 +271,10 @@ ZTEST_USER(threads_tss, test_thread_specific_data_destructor)
 	for (int i = 0; i < N_KEY; i++) {
 		zassert_ok(k_thread_key_delete(keys[i]));
 	}
+}
 
+ZTEST_USER(threads_tss, test_destructor_iterations)
+{
 	/*
 	 * A NULL value gets no destructor call, and a destructor that stores a value again is
 	 * called once per pass, CONFIG_THREAD_SPECIFIC_STORAGE_DESTRUCTOR_ITERATIONS times, after
@@ -336,22 +322,29 @@ ZTEST_USER(threads_tss, test_k_thread_key_delete)
 	zassert_equal(dtor_count, 0);
 }
 
-void threads_tss_before(void *arg)
+static void threads_tss_before(void *arg)
 {
 	ARG_UNUSED(arg);
 
 	for (int i = 0; i < N_THR; ++i) {
+		thread[i] = k_thread_create(&workers[i], stacks[i], K_THREAD_STACK_SIZEOF(stacks[i]),
+					    entry, NULL, NULL, NULL, K_PRIO_PREEMPT(10),
+					    K_USER, K_FOREVER);
 #ifdef CONFIG_USERSPACE
-		/* grant ztest_thread permissions on thread[i] */
 		k_thread_access_grant(k_current_get(), thread[i], &tss_held, &tss_release);
 		k_thread_access_grant(thread[i], &tss_held, &tss_release);
 #endif
-
-		/* So statically-defined userspace threads can be restarted with k_thread_start() */
-		k_object_init(thread[i]);
-		k_thread_create(thread[i], thread_stack[i], CONFIG_ZTEST_STACK_SIZE, entry, NULL,
-				NULL, NULL, K_PRIO_PREEMPT(10), K_USER, K_FOREVER);
 	}
 }
 
-ZTEST_SUITE(threads_tss, NULL, NULL, threads_tss_before, NULL, NULL);
+static void threads_tss_after(void *arg)
+{
+	ARG_UNUSED(arg);
+
+	/* Some tests never start one or both workers. */
+	for (int i = 0; i < N_THR; ++i) {
+		k_thread_abort(thread[i]);
+	}
+}
+
+ZTEST_SUITE(threads_tss, NULL, NULL, threads_tss_before, threads_tss_after, NULL);

@@ -13,6 +13,7 @@ static ZTEST_BMEM int execute_flag;
 K_SEM_DEFINE(sync_sema, 0, 1);
 #define BLOCK_SIZE 64
 
+#ifdef CONFIG_THREAD_RESULT
 static void thread_entry_result(void *p1, void *p2, void *p3)
 {
 	execute_flag = 1;
@@ -49,9 +50,10 @@ ZTEST_USER(threads_lifecycle, test_k_thread_rejoin)
 			K_USER, K_NO_WAIT);
 	zassert_ok(k_thread_rejoin(&tdata, &result, K_FOREVER));
 	zassert_equal(execute_flag, 1);
-	/* validate the manually seeting the thread result */
+	/* Validate a manually supplied thread result. */
 	zassert_equal(result, &result);
 }
+#endif /* CONFIG_THREAD_RESULT */
 
 static void thread_entry(void *p1, void *p2, void *p3)
 {
